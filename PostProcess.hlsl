@@ -18,6 +18,7 @@ cbuffer PostProcessConstants : register(b0)
     float exposureKey;
     float gamma;
     int mouseTrailEnabled;
+    int showVisibility;
 }
 
 Texture2D<float4> hdrTexture : register(t0);
@@ -113,13 +114,15 @@ float3 ApplyDepthOfField(float2 uv, float3 centerColor)
 float4 PSMain(VertexOutput input) : SV_TARGET
 {
     float3 hdrColor = hdrTexture.SampleLevel(linearSampler, input.texCoord, 0).rgb;
+    if (showVisibility != 0)
+        return float4(saturate(hdrTexture.Load(int3(int2(input.position.xy), 0)).rgb), 1.0);
     if (depthOfFieldEnabled != 0)
         hdrColor = ApplyDepthOfField(input.texCoord, hdrColor);
 
     float averageLuminance = max(adaptedLuminance[0], 0.001f);
-    // The exponent deliberately exaggerates the response for a clear laboratory
-    // demonstration: bright frames strongly close the virtual aperture, while
-    // dark frames receive a much larger exposure boost.
+
+
+
     float exposureRatio = max(exposureKey / averageLuminance, 0.001f);
     float automaticExposure = clamp(pow(exposureRatio, 1.8f), 0.03f, 8.0f);
     float exposure = eyeAdaptationEnabled != 0 ? automaticExposure : manualExposure;

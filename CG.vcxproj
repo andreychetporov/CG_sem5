@@ -129,11 +129,13 @@
     <ClCompile Include="GBuffer.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="RenderingSystem.cpp" />
+    <ClCompile Include="RayTracedShadows.cpp" />
     <ClCompile Include="SceneCulling.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="App.h" />
     <ClInclude Include="Terrain.h" />
+    <ClInclude Include="RayTracedShadows.h" />
     <ClInclude Include="TemporalAA.h" />
     <ClInclude Include="d3dx12.h" />
     <ClInclude Include="GBuffer.h" />
@@ -174,6 +176,10 @@
     <None Include="Terrain.hlsl" />
     <None Include="TAA.hlsl" />
     <None Include="Atmosphere.hlsli" />
+    <None Include="RTShadowSampling.hlsli" />
+    <None Include="RTShadowRays.hlsl" />
+    <UpToDateCheckInput Include="RTShadowRays.hlsl;RTShadowSampling.hlsli" />
+    <UpToDateCheckOutput Include="$(OutDir)RTShadowRays.cso" />
     <None Include="Skybox.hlsl">
       <FileType>Document</FileType>
     </None>
@@ -208,6 +214,14 @@
     <None Include="RenderConfig.ini" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Target Name="CompileRTShadowLibrary" AfterTargets="Link"
+          Inputs="$(MSBuildProjectFullPath);$(MSBuildProjectDirectory)\RTShadowRays.hlsl;$(MSBuildProjectDirectory)\RTShadowSampling.hlsli"
+          Outputs="$(OutDir)RTShadowRays.cso">
+    <PropertyGroup>
+      <LabDxc Condition="'$(LabDxc)' == ''">$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x64\dxc.exe</LabDxc>
+    </PropertyGroup>
+    <Exec Command="&quot;$(LabDxc)&quot; -T lib_6_3 -Fo &quot;$(OutDir)RTShadowRays.cso&quot; &quot;$(MSBuildProjectDirectory)\RTShadowRays.hlsl&quot;" />
+  </Target>
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
 </Project>

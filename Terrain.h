@@ -1,5 +1,6 @@
 #pragma once
 #include "SceneCulling.h"
+#include "RayTracedShadows.h"
 #include "d3dx12.h"
 #include <wrl.h>
 #include <d3dcompiler.h>
@@ -8,8 +9,8 @@
 #include <wincodec.h>
 #pragma comment(lib,"windowscodecs.lib")
 
-// The CPU owns only the quadtree and index topology. Heights and normals are
-// generated once by the compute stage in Terrain.hlsl directly into the GPU vertex buffer.
+
+
 class Terrain
 {
     using ComPtr = Microsoft::WRL::ComPtr<ID3D12Resource>;
@@ -130,7 +131,8 @@ class Terrain
         ID3D12DescriptorHeap* heaps[] = {heap.Get()}; commandList->SetDescriptorHeaps(1, heaps); commandList->SetComputeRootSignature(computeRoot.Get()); commandList->SetPipelineState(computePSO.Get());
         auto gpu = heap->GetGPUDescriptorHandleForHeapStart(); commandList->SetComputeRootDescriptorTable(0, gpu); gpu.ptr += 2 * descriptorSize; commandList->SetComputeRootDescriptorTable(1, gpu); commandList->SetComputeRootConstantBufferView(2, constantsBuffer->GetGPUVirtualAddress());
         commandList->Dispatch((VerticesPerNode + 63) / 64, (UINT)gpuNodes.size(), 1);
-        auto vertexToVB = CD3DX12_RESOURCE_BARRIER::Transition(vb.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER); commandList->ResourceBarrier(1, &vertexToVB);
+        auto vertexToVB = CD3DX12_RESOURCE_BARRIER::Transition(vb.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+            D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE); commandList->ResourceBarrier(1, &vertexToVB);
         if (FAILED(commandList->Close())) return false; ID3D12CommandList* lists[] = {commandList.Get()}; queue->ExecuteCommandLists(1, lists);
         Microsoft::WRL::ComPtr<ID3D12Fence> fence;
         if (FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence))) || FAILED(queue->Signal(fence.Get(), 1))) return false;
@@ -150,7 +152,7 @@ public:
     bool Initialize(ID3D12Device* device, ID3D12CommandQueue* queue) {
         if (!LoadHeightmap()) { MessageBoxA(nullptr, "Cannot load model/terrain/gaea/Erosion_Out.png. Expected a 16-bit grayscale PNG.", "Terrain heightmap", MB_OK | MB_ICONERROR); return false; }
         Build(-2048, -2048, 4096, 0); if (!GenerateVertices(device, queue)) return false;
-        // One aligned matrix per cascade: later CPU writes cannot overwrite earlier draws.
+
         const BYTE emptyConstants[4 * D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT] = {};
         if (!CreateUploadBuffer(device, emptyConstants, sizeof(emptyConstants), shadowConstants))
             return false;
@@ -198,11 +200,45 @@ public:
         }
     }
 
-    void Render(ID3D12GraphicsCommandList* cmd, const DirectX::XMMATRIX& view, const DirectX::XMMATRIX& cullingProjection, const DirectX::XMMATRIX& projection, const DirectX::XMFLOAT3& eye) {
-        Scene::Frustum frustum; frustum.FromViewAndProjection(view, cullingProjection); std::vector<int> selected; culled = 0; Select(0, frustum, eye, selected); visible = (UINT)selected.size();
+    RayTracedShadows::Mesh GetRayTracingMesh() const
+    {
+        RayTracedShadows::Mesh mesh;
+        const D3D12_INDEX_BUFFER_VIEW indices = {
+            ib->GetGPUVirtualAddress(), indexCount * sizeof(UINT), DXGI_FORMAT_R32_UINT
+        };
+        for (const Node& node : nodes)
+        {
+            if (node.children[0] >= 0)
+                continue;
+            const D3D12_VERTEX_BUFFER_VIEW vertices = {
+                vb->GetGPUVirtualAddress() + UINT64(node.firstVertex) * sizeof(Vertex),
+                MainVertices * sizeof(Vertex), sizeof(Vertex)
+            };
+            mesh.geometry.push_back(RayTracedShadows::Triangles(vertices, indices, Grid * Grid * 6));
+        }
+        return mesh;
+    }
+
+    void Render(ID3D12GraphicsCommandList* cmd, const DirectX::XMMATRIX& view, const DirectX::XMMATRIX& cullingProjection, const DirectX::XMMATRIX& projection, const DirectX::XMFLOAT3& eye, bool matchRayTracingMesh = false) {
+        Scene::Frustum frustum; frustum.FromViewAndProjection(view, cullingProjection); std::vector<int> selected; culled = 0;
+        if (matchRayTracingMesh)
+        {
+            for (size_t i = 0; i < nodes.size(); ++i)
+            {
+                if (nodes[i].children[0] >= 0)
+                    continue;
+                if (!culling || frustum.IntersectsAabb(nodes[i].bounds))
+                    selected.push_back(static_cast<int>(i));
+                else
+                    ++culled;
+            }
+        }
+        else
+            Select(0, frustum, eye, selected);
+        visible = (UINT)selected.size();
         D3D12_VERTEX_BUFFER_VIEW vertexView = {vb->GetGPUVirtualAddress(), (UINT)(nodes.size() * VerticesPerNode * sizeof(Vertex)), sizeof(Vertex)}; D3D12_INDEX_BUFFER_VIEW indexView = {ib->GetGPUVirtualAddress(), indexCount * sizeof(UINT), DXGI_FORMAT_R32_UINT};
         cmd->SetGraphicsRootSignature(root.Get()); cmd->SetPipelineState(wireframe ? wire.Get() : solid.Get()); cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST); cmd->IASetVertexBuffers(0, 1, &vertexView); cmd->IASetIndexBuffer(&indexView);
         struct Constants { DirectX::XMFLOAT4X4 vp; float lod, debug, pad[2]; } constants = {}; DirectX::XMStoreFloat4x4(&constants.vp, DirectX::XMMatrixTranspose(view * projection));
-        for (int id : selected) { constants.lod = (float)nodes[id].level; constants.debug = colorLOD ? 1.0f : 0.0f; cmd->SetGraphicsRoot32BitConstants(0, 20, &constants, 0); cmd->DrawIndexedInstanced(indexCount, 1, 0, nodes[id].firstVertex, 0); }
+        for (int id : selected) { constants.lod = (float)nodes[id].level; constants.debug = colorLOD ? 1.0f : 0.0f; cmd->SetGraphicsRoot32BitConstants(0, 20, &constants, 0); cmd->DrawIndexedInstanced(matchRayTracingMesh ? Grid * Grid * 6 : indexCount, 1, 0, nodes[id].firstVertex, 0); }
     }
 };

@@ -49,10 +49,10 @@ PixelOutput PSMain(VertexOutput input)
     PixelOutput output;
 
     output.position = float4(input.worldPos, input.objectId);
-    // color.a is a material marker. Values above 1 identify the HDR test source.
+
     output.normal = float4(normalize(input.normal), input.color.a);
 
-    // Простое освещение для отладки
+
     float3 lightDir = normalize(float3(0.3, -0.8, 0.5));
     float ndotl = max(0.2, dot(normalize(input.normal), -lightDir));
     output.albedo = float4(input.color.rgb * ndotl, 1.0f);

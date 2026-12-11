@@ -1,4 +1,4 @@
-// Distances in kilometres, scattering and extinction coefficients in km^-1.
+
 static const float PlanetRadius = 6360.0;
 static const float AtmosphereRadius = 6420.0;
 static const float PiAtm = 3.14159265;
@@ -21,13 +21,13 @@ float GroundIntersection(float3 origin, float3 direction)
     float b = dot(origin, direction);
     float c = dot(origin, origin) - PlanetRadius * PlanetRadius;
     float discriminant = b * b - c;
-    // Near root, expressed without subtracting nearly equal values.
+
     return b < 0 && discriminant >= 0 ? max(c, 0.0) / max(-b + sqrt(max(discriminant, 0.0)), 1e-5) : 1e9;
 }
 
 float3 OpticalExtinction(float2 column, float3 betaR, float betaM)
 {
-    // Aerosols have a single-scattering albedo of 0.9.
+
     return betaR * column.x + (betaM / 0.9) * column.y;
 }
 
@@ -61,8 +61,8 @@ float3 IntegrateAtmosphere(float3 origin, float3 viewRay, float distanceLimit, b
     float distance = min(endOfAir, distanceLimit);
     if (sky) distance = min(distance, groundDistance);
 
-    // Both vectors point away from the sample (toward sky/sun). The dot
-    // product peaks when looking at the sun: forward Mie scattering.
+
+
     float mu = clamp(dot(viewRay, sun), -1.0, 1.0);
     float rayleighPhase = 3.0 * (1.0 + mu * mu) / (16.0 * PiAtm);
     const float g = 0.8;
@@ -89,7 +89,7 @@ float3 IntegrateAtmosphere(float3 origin, float3 viewRay, float distanceLimit, b
     transmission = exp(-OpticalExtinction(viewColumn, betaR, betaM));
     if (sky && groundDistance >= endOfAir)
     {
-        // Finite angular radius, with a narrow smooth edge.
+
         float disc = smoothstep(0.999984, 0.999991, mu);
         scattered += transmission * disc * 6.0;
     }

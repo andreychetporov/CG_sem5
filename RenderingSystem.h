@@ -7,6 +7,7 @@
 #include "d3dx12.h"
 #include "GBuffer.h"
 #include "SceneCulling.h"
+#include "RayTracedShadows.h"
 #include <DirectXMath.h>
 using Microsoft::WRL::ComPtr;
 enum class LightType
@@ -51,8 +52,12 @@ struct LightingConstants
 	float mieScale;
 	int aerialPerspectiveEnabled;
 	float atmospherePadding;
+	UINT rtMode;
+	UINT rtShowMask;
+	UINT rtActive;
+	float rtPadding;
 };
-static_assert(sizeof(LightingConstants) == 464, "LightingConstants HLSL layout");
+static_assert(sizeof(LightingConstants) == 480, "LightingConstants HLSL layout");
 
 struct AtmosphereSettings
 {
@@ -72,13 +77,22 @@ public:
 	void BeginGeometryPass(ID3D12GraphicsCommandList* commandList);
 	void EndGeometryPass(ID3D12GraphicsCommandList* commandList);
 	void RenderLightingPass(ID3D12GraphicsCommandList* commandList,
-		const DirectX::XMMATRIX& viewProjection, const DirectX::XMFLOAT3& cameraPosition);
+		const DirectX::XMMATRIX& viewProjection, const DirectX::XMFLOAT3& cameraPosition,
+		D3D12_GPU_VIRTUAL_ADDRESS shadowScene = 0);
+	bool HasRTLighting() const { return rtShadowPass.Ready(); }
+	bool UseRTLighting() const { return HasRTLighting() && rtEnabled && debugMode == 0.0f; }
+	bool rtEnabled = false;
+	UINT rtMode = 2;
+	float rtRadiusDegrees = 2.0f;
+	float rtBias = 0.025f;
+	bool rtShowMask = false;
+	bool rtHighSamples = true;
 	void RenderPostProcessing(ID3D12GraphicsCommandList* commandList, ID3D12Resource* backBuffer,
 		D3D12_CPU_DESCRIPTOR_HANDLE backBufferRTV, float deltaTime, const DirectX::XMFLOAT2& mouseUV,
-		const DirectX::XMFLOAT2& previousMouseUV, bool mouseMoved);
+		const DirectX::XMFLOAT2& previousMouseUV, bool mouseMoved, bool showVisibility = false);
 	void AddLight(const Light& light);
 	void ClearLights();
-	void UpdateLights(const DirectX::XMMATRIX& viewProjection);
+	void UpdateLights(const DirectX::XMMATRIX& viewProjection, bool useRT = false);
 	void SetSunDirection(const DirectX::XMFLOAT3& towardSun);
 	AtmosphereSettings atmosphere;
 	ID3D12RootSignature* GetGeometryRootSignature() const { return geometryRootSignature.Get(); }
@@ -175,6 +189,8 @@ private:
 	ComPtr<ID3D12PipelineState> billboardPSO;
 	ComPtr<ID3D12RootSignature> lightingRootSignature;
 	ComPtr<ID3D12PipelineState> lightingPSO;
+	RTShadowPass rtShadowPass;
+	void UpdateRTShadowViews(ID3D12Device* device);
 	ComPtr<ID3D12RootSignature> skyboxRootSignature;
 	ComPtr<ID3D12PipelineState> skyboxPSO;
 	bool skyboxEnabled = true;

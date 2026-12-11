@@ -31,7 +31,7 @@ float4 PSMain(VertexOutput input) : SV_TARGET
     float2 ndc = input.uv * 2.0f - 1.0f;
     float4 farPoint = mul(float4(ndc, 1.0f, 1.0f), inverseViewProjection);
     float3 viewDirection = normalize(farPoint.xyz / farPoint.w - cameraPosition);
-    // DDS cubemap uses the opposite vertical convention to the screen-space ray.
+
     viewDirection.y = -viewDirection.y;
     return float4(environmentMap.SampleLevel(environmentSampler, viewDirection, 0).rgb, 1.0f);
 }

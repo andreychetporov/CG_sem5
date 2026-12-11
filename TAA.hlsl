@@ -38,7 +38,7 @@ float4 PSMotion(Varying i):SV_TARGET {
     float4 previous=mul(float4(PreviousWorld(world),1),previousViewProjection);
     if(current.w<=0 || previous.w<=0 || previous.z<0 || previous.z>previous.w)
         return 0;
-    // Previous minus current, in UV units, using only unjittered matrices.
+
     return float4(ClipUV(previous)-ClipUV(current),1,0);
 }
 float4 PSMain(Varying i):SV_TARGET {
@@ -50,15 +50,15 @@ float4 PSMain(Varying i):SV_TARGET {
         float2 motionPx=velocity.xy/inverseResolution;
         return float4(saturate(float3(0.5+motionPx/24,0.5)),1);
     }
-    // Static coverage integration: jitter samples the same output pixel area.
-    // Keep both sides of the silhouette, including samples that hit the sky.
+
+
     if(staticSample!=0) {
         if(staticSample==1 || historyValid==0) return float4(current,1);
         float3 accumulated=historyColor.Load(int3(pixel,0)).rgb;
         if(staticSample<=8) accumulated=lerp(accumulated,current,1.0/staticSample);
         return float4(accumulated,1);
     }
-    // Compute derivatives before divergent early returns.
+
     float footprint=max(length(ddx(world.xyz)),length(ddy(world.xyz)));
     if(historyValid==0 || world.w<0.5 || normalData.Load(int3(pixel,0)).w<0.5)
         return float4(current,1);
@@ -84,7 +84,7 @@ float4 PSMain(Varying i):SV_TARGET {
     }
     float motion=length(velocity.xy/inverseResolution);
     float weight=lerp(historyWeight,0.65,saturate(motion/32));
-    // Accumulate compressed HDR to reduce the influence of isolated bright samples.
+
     float3 a=current/(1+max(current.r,max(current.g,current.b)));
     float3 b=history/(1+max(history.r,max(history.g,history.b)));
     float3 result=lerp(a,b,weight);

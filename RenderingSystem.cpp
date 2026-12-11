@@ -280,7 +280,7 @@ bool RenderingSystem::Initialize(ID3D12Device* device, ID3D12CommandQueue* comma
 	if (FAILED(skyboxConstantBuffer->Map(0, &range, reinterpret_cast<void**>(&skyboxCBMapped))))
 		return false;
 	D3D12_DESCRIPTOR_HEAP_DESC heapDesc = {};
-	heapDesc.NumDescriptors = 9;
+	heapDesc.NumDescriptors = 11;
 	heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
 	heapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
 	if (FAILED(device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&lightingCBHeap))))
@@ -337,6 +337,9 @@ bool RenderingSystem::Initialize(ID3D12Device* device, ID3D12CommandQueue* comma
 	brdfSrvDesc.Format = DXGI_FORMAT_R32G32_FLOAT;
 	brdfSrvDesc.Texture2D.MipLevels = 1;
 	device->CreateShaderResourceView(brdfIntegrationMap.Get(), &brdfSrvDesc, handle);
+	if (rtShadowPass.Initialize(device))
+		rtShadowPass.Resize(device, width, height);
+	UpdateRTShadowViews(device);
 	return true;
 }
 ComPtr<ID3DBlob> RenderingSystem::CompileShader(const wchar_t* filename, const char* entryPoint, const char* target)
@@ -604,7 +607,7 @@ bool RenderingSystem::CreateTessellationPass(ID3D12Device* device)
 	if (FAILED(device->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&tessellationPSO))))
 		return false;
 	psoDesc.RasterizerState.FillMode = D3D12_FILL_MODE_WIREFRAME;
-	psoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE; 
+	psoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
 	if (FAILED(device->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&tessellationWireframePSO))))
 		return false;
 	return true;
@@ -613,7 +616,7 @@ bool RenderingSystem::CreateLightingPass(ID3D12Device* device)
 {
 	CD3DX12_DESCRIPTOR_RANGE ranges[2];
 	ranges[0].Init(D3D12_DESCRIPTOR_RANGE_TYPE_CBV, 1, 0);
-	ranges[1].Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 8, 0);
+	ranges[1].Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 9, 0);
 	CD3DX12_ROOT_PARAMETER rootParameters[2];
 	rootParameters[0].InitAsDescriptorTable(1, &ranges[0], D3D12_SHADER_VISIBILITY_PIXEL);
 	rootParameters[1].InitAsDescriptorTable(1, &ranges[1], D3D12_SHADER_VISIBILITY_PIXEL);
@@ -673,6 +676,7 @@ bool RenderingSystem::CreateLightingPass(ID3D12Device* device)
 	psoDesc.SampleDesc.Count = 1;
 	if (FAILED(device->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&lightingPSO))))
 		return false;
+
 	return true;
 }
 bool RenderingSystem::CreateSkyboxPass(ID3D12Device* device)
@@ -716,8 +720,8 @@ bool RenderingSystem::CreateSkyboxPass(ID3D12Device* device)
 bool RenderingSystem::CreatePostProcessing(ID3D12Device* device)
 {
 	D3D12_DESCRIPTOR_HEAP_DESC descriptorHeapDesc = {};
-	// 0..4: final post-process SRVs, 5..6: mouse-trail SRVs,
-	// 7..8: eye-adaptation UAVs, 9..10: mouse-trail UAVs.
+
+
 	descriptorHeapDesc.NumDescriptors = 11;
 	descriptorHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
 	descriptorHeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
@@ -1449,7 +1453,8 @@ void RenderingSystem::EndGeometryPass(ID3D12GraphicsCommandList* commandList)
 	gBuffer.TransitionToShaderResource(commandList);
 }
 void RenderingSystem::RenderLightingPass(ID3D12GraphicsCommandList* commandList,
-	const DirectX::XMMATRIX& viewProjection, const DirectX::XMFLOAT3& cameraPos)
+	const DirectX::XMMATRIX& viewProjection, const DirectX::XMFLOAT3& cameraPos,
+	D3D12_GPU_VIRTUAL_ADDRESS shadowScene)
 {
 	if (!hdrColorIsRenderTarget)
 	{
@@ -1494,8 +1499,31 @@ void RenderingSystem::RenderLightingPass(ID3D12GraphicsCommandList* commandList,
 	commandList->SetGraphicsRootDescriptorTable(1, environmentHandle);
 	commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
 	commandList->IASetVertexBuffers(0, 0, nullptr);
-	if (skyboxEnabled && !atmosphere.enabled)
+	if (skyboxEnabled && !atmosphere.enabled && !(shadowScene && rtShowMask))
 		commandList->DrawInstanced(4, 1, 0, 0);
+	if (shadowScene && rtMode != 0 && !lights.empty())
+	{
+		ID3D12Resource* surfaces[] = {gBuffer.GetPositionBuffer(),
+			gBuffer.GetNormalBuffer(), gBuffer.GetAlbedoBuffer()};
+		D3D12_RESOURCE_BARRIER barriers[_countof(surfaces)];
+		for (UINT i = 0; i < _countof(surfaces); ++i)
+			barriers[i] = CD3DX12_RESOURCE_BARRIER::Transition(surfaces[i],
+				D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+		commandList->ResourceBarrier(_countof(barriers), barriers);
+		const auto& light = lights.front();
+		const RTShadowPass::Constants constants = {
+			{-light.direction[0], -light.direction[1], -light.direction[2]},
+			tanf(rtRadiusDegrees * DirectX::XM_PI / 180.0f), rtBias, rtMode,
+			rtHighSamples ? 32u : 4u, rtShowMask ? 1u : 0u
+		};
+		const auto heapStart = lightingCBHeap->GetGPUDescriptorHandleForHeapStart();
+		rtShadowPass.Dispatch(commandList, lightingCBHeap.Get(),
+			CD3DX12_GPU_DESCRIPTOR_HANDLE(heapStart, 2, descriptorSize),
+			CD3DX12_GPU_DESCRIPTOR_HANDLE(heapStart, 10, descriptorSize), shadowScene, constants);
+		for (auto& barrier : barriers)
+			std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
+		commandList->ResourceBarrier(_countof(barriers), barriers);
+	}
 	commandList->SetGraphicsRootSignature(lightingRootSignature.Get());
 	commandList->SetPipelineState(lightingPSO.Get());
 	commandList->SetDescriptorHeaps(1, heaps);
@@ -1514,7 +1542,7 @@ void RenderingSystem::RenderLightingPass(ID3D12GraphicsCommandList* commandList,
 }
 void RenderingSystem::RenderPostProcessing(ID3D12GraphicsCommandList* commandList,
 	ID3D12Resource* backBuffer, D3D12_CPU_DESCRIPTOR_HANDLE backBufferRTV, float deltaTime,
-	const DirectX::XMFLOAT2& mouseUV, const DirectX::XMFLOAT2& previousMouseUV, bool mouseMoved)
+	const DirectX::XMFLOAT2& mouseUV, const DirectX::XMFLOAT2& previousMouseUV, bool mouseMoved, bool showVisibility)
 {
 	struct EyeConstants
 	{
@@ -1642,6 +1670,7 @@ void RenderingSystem::RenderPostProcessing(ID3D12GraphicsCommandList* commandLis
 		float exposureKey;
 		float gamma;
 		int mouseTrailEnabled;
+		int showVisibility;
 	};
 	PostConstants postConstants = {};
 	postConstants.cameraPosition[0] = cameraPosition[0];
@@ -1658,6 +1687,7 @@ void RenderingSystem::RenderPostProcessing(ID3D12GraphicsCommandList* commandLis
 	postConstants.manualExposure = manualExposure;
 	postConstants.depthOfFieldEnabled = depthOfFieldEnabled ? 1 : 0;
 	postConstants.eyeAdaptationEnabled = eyeAdaptationEnabled && !atmosphere.enabled ? 1 : 0;
+	postConstants.showVisibility = showVisibility ? 1 : 0;
 	postConstants.exposureKey = exposureKey;
 	postConstants.gamma = 2.2f;
 	postConstants.mouseTrailEnabled = mouseTrailEnabled ? 1 : 0;
@@ -1708,7 +1738,7 @@ void RenderingSystem::SetSunDirection(const DirectX::XMFLOAT3& towardSun)
 		lights.front().direction[2] = -towardSun.z;
 	}
 }
-void RenderingSystem::UpdateLights(const DirectX::XMMATRIX& viewProjection)
+void RenderingSystem::UpdateLights(const DirectX::XMMATRIX& viewProjection, bool useRT)
 {
 	if (!lights.empty())
 	{
@@ -1753,6 +1783,9 @@ void RenderingSystem::UpdateLights(const DirectX::XMMATRIX& viewProjection)
 	constants.rayleighScale = atmosphere.rayleigh;
 	constants.mieScale = atmosphere.mie;
 	constants.aerialPerspectiveEnabled = atmosphere.aerialPerspective ? 1 : 0;
+	constants.rtMode = rtMode;
+	constants.rtShowMask = rtShowMask ? 1u : 0u;
+	constants.rtActive = useRT ? 1u : 0u;
 	memcpy(lightingCBMapped, &constants, sizeof(LightingConstants));
 }
 void RenderingSystem::SetCameraPosition(float x, float y, float z)
@@ -1773,6 +1806,22 @@ void RenderingSystem::ToggleMouseTrail()
 	if (!mouseTrailEnabled)
 		resetMouseTrail = true;
 }
+void RenderingSystem::UpdateRTShadowViews(ID3D12Device* device)
+{
+	const UINT stride = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+	CD3DX12_CPU_DESCRIPTOR_HANDLE srv(lightingCBHeap->GetCPUDescriptorHandleForHeapStart(), 9, stride);
+	D3D12_SHADER_RESOURCE_VIEW_DESC view = {};
+	view.Format = DXGI_FORMAT_R32_FLOAT;
+	view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+	view.Texture2D.MipLevels = 1;
+	view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+	device->CreateShaderResourceView(rtShadowPass.Visibility(), &view, srv);
+	D3D12_UNORDERED_ACCESS_VIEW_DESC target = {};
+	target.Format = DXGI_FORMAT_R32_FLOAT;
+	target.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+	srv.Offset(1, stride);
+	device->CreateUnorderedAccessView(rtShadowPass.Visibility(), nullptr, &target, srv);
+}
 bool RenderingSystem::Resize(ID3D12Device* device, UINT width, UINT height)
 {
 	this->width = width;
@@ -1780,8 +1829,8 @@ bool RenderingSystem::Resize(ID3D12Device* device, UINT width, UINT height)
 	if (!gBuffer.Resize(device, width, height) || !CreatePostProcessTargets(device, width, height))
 		return false;
 
-	// The lighting heap is persistent; its G-buffer descriptors must point at
-	// the newly allocated targets rather than the released pre-resize textures.
+
+
 	const UINT stride = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 	CD3DX12_CPU_DESCRIPTOR_HANDLE handle(lightingCBHeap->GetCPUDescriptorHandleForHeapStart(), 2, stride);
 	D3D12_SHADER_RESOURCE_VIEW_DESC srv = {};
@@ -1795,6 +1844,8 @@ bool RenderingSystem::Resize(ID3D12Device* device, UINT width, UINT height)
 	handle.ptr += stride;
 	srv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
 	device->CreateShaderResourceView(gBuffer.GetAlbedoBuffer(), &srv, handle);
+	rtShadowPass.Resize(device, width, height);
+	UpdateRTShadowViews(device);
 	return true;
 }
 bool RenderingSystem::InitializeScene(ID3D12Device* device, UINT cubeCount, UINT sphereCount, bool terrainDemo)
@@ -1818,7 +1869,7 @@ bool RenderingSystem::InitializeScene(ID3D12Device* device, UINT cubeCount, UINT
 	sceneObjects.push_back(centerCube);
 	if (terrainDemo)
 	{
-		// Shadow demonstration cube near the terrain's starting camera.
+
 		Scene::SceneObject shadowCube = centerCube;
 		shadowCube.position = XMFLOAT3(0.0f, 250.0f, -650.0f);
 		shadowCube.uniformScale = 80.0f;
@@ -1833,7 +1884,7 @@ bool RenderingSystem::InitializeScene(ID3D12Device* device, UINT cubeCount, UINT
 	testSource.kind = Scene::PrimitiveKind::Sphere;
 	testSource.position = DirectX::XMFLOAT3(0.0f, 4.0f, 0.0f);
 	testSource.uniformScale = 1.6f;
-	// Alpha above one is stored in normal.w as the HDR source material marker.
+
 	testSource.color = DirectX::XMFLOAT4(1.0f, 0.58f, 0.18f, 2.0f);
 	testSource.localBounds = testSourceMesh.localBounds;
 	DirectX::XMMATRIX testSourceWorld = DirectX::XMMatrixScaling(1.6f, 1.6f, 1.6f) *

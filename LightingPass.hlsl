@@ -41,9 +41,14 @@ cbuffer LightingConstants : register(b0)
     float mieScale;
     int aerialPerspectiveEnabled;
     float atmospherePadding;
+    uint rtMode;
+    uint rtShowMask;
+    uint rtActive;
+    float rtPadding;
 }
 
 #include "Atmosphere.hlsli"
+Texture2D<float> rtVisibilityMask : register(t8);
 
 StructuredBuffer<Light> lights : register(t0);
 Texture2D positionTexture : register(t1);
@@ -226,15 +231,18 @@ float3 EvaluatePBR(float3 N, float3 V, float3 L, float3 radiance, float3 albedo,
 
 float4 PSMain(VertexOutput input) : SV_TARGET
 {
-    float3 worldPos = positionTexture.Sample(gSampler, input.texCoord).xyz;
-    float4 normalData = normalTexture.Sample(gSampler, input.texCoord);
+    int3 pixel = int3(int2(input.position.xy), 0);
+    float3 worldPos = positionTexture.Load(pixel).xyz;
+    float4 normalData = normalTexture.Load(pixel);
+    float4 albedo = albedoTexture.Load(pixel);
     float3 normal = normalize(normalData.xyz);
-    float4 albedo = albedoTexture.Sample(gSampler, input.texCoord);
 
     const float3 betaR = float3(0.0058, 0.0135, 0.0331) * rayleighScale;
     const float betaM = 0.004 * mieScale;
     if (albedo.a < 0.01f)
     {
+        if (rtActive != 0 && rtShowMask != 0)
+            return float4(0, 0, 0, 1);
         if (atmosphereEnabled == 0 || debugMode != 0.0)
             discard;
         float2 ndc = input.texCoord * float2(2.0, -2.0) + float2(-1.0, 1.0);
@@ -257,7 +265,13 @@ float4 PSMain(VertexOutput input) : SV_TARGET
     float metallic = 0.0f;
     float3 lighting = 0.0f;
     int cascadeIndex = 0;
-    float shadow = CalculateShadow(worldPos, normal, cascadeIndex);
+    float shadow = 1.0;
+    if (rtActive == 0)
+        shadow = CalculateShadow(worldPos, normal, cascadeIndex);
+    else if (rtMode != 0)
+        shadow = rtVisibilityMask.Load(pixel);
+    if (rtActive != 0 && rtShowMask != 0)
+        return float4(shadow.xxx, 1);
     if (debugMode == 4.0f)
     {
         const float3 cascadeColors[4] = {
@@ -278,7 +292,7 @@ float4 PSMain(VertexOutput input) : SV_TARGET
         if (light.type == 0.0f)
         {
             lightDir = normalize(-light.direction);
-            attenuation = shadow;
+            attenuation = rtActive == 0 || i == 0 ? shadow : 1.0;
         }
         else
         {

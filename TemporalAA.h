@@ -105,11 +105,11 @@ public:
         constants.jitterDelta={previousJitterUV.x-jitterUV.x,previousJitterUV.y-jitterUV.y};
         constants.valid=valid?1:0;constants.weight=weight;constants.reproject=reproject?1:0;
         constants.protect=protectHistory?1:0;constants.debug=showMotion?1:0;
-        // Only the terrain demo can guarantee that no other geometry is moving.
+
         const bool unchanged = enabled && !showMotion && staticSceneEligible &&
             (!valid || (std::memcmp(&constants.current, &previousVP, sizeof(previousVP)) == 0 &&
              std::memcmp(&currentObjectWorld, &previousObjectWorld, sizeof(previousObjectWorld)) == 0));
-        // 1..8: integrate one full Halton cycle. 9: the mean is complete.
+
         staticSamples = unchanged ? (valid && staticSamples != 0 ? (std::min)(staticSamples + 1, 9u) : 1u) : 0u;
         constants.staticSample=staticSamples;
         cmd->SetGraphicsRoot32BitConstants(1,45,&constants,0);

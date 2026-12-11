@@ -12,6 +12,7 @@
 #include "RenderingSystem.h"
 #include "Terrain.h"
 #include "TemporalAA.h"
+#include "RayTracedShadows.h"
 #include "OBJLoader.h"
 using Microsoft::WRL::ComPtr;
 struct Vertex
@@ -78,6 +79,10 @@ private:
 	void ApplyRenderConfig();
 	void Update();
 	bool Render();
+	bool InitializeRayTracingScene();
+	RayTracedShadows rayTracedShadows;
+	bool rtInitializationAttempted = false;
+	float rtCubeHeightOffset = 0.0f;
 	void UpdateCamera(float deltaTime);
 	void UpdateAtmosphere(float deltaTime);
 	bool ResizeFrame(UINT width, UINT height);

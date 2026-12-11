@@ -91,7 +91,7 @@ PixelOutput PSMain(GeometryOutput input)
     float sphereDepth = sqrt(saturate(1.0f - radiusSquared));
     float3 sphereNormal = normalize(cameraRight * centered.x - cameraUp * centered.y -
         cameraForward * sphereDepth);
-    // normal.w == 0 marks particles for their environment lighting in LightingPass.
+
     output.normal = float4(sphereNormal, 0.0f);
     output.albedo = float4(input.color.rgb, 1.0f);
     return output;

@@ -44,8 +44,8 @@ int App::Run()
 				return 1;
 			}
 			if (completed < fenceValue) {
-				// Keep dispatching window messages while the previous frame owns
-				// the shared command allocator, resources and upload buffers.
+
+
 				MsgWaitForMultipleObjectsEx(0, nullptr, 8, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
 				continue;
 			}
@@ -162,7 +162,14 @@ bool App::InitD3D()
 		if (!terrain.Initialize(device.Get(), commandQueue.Get())) { MessageBoxA(nullptr,"Terrain initialization failed", "Terrain",MB_OK); return false; }
 		camera.position=Vec3(0,460,-1100);
 		cameraYaw=0.0f; cameraPitch=atan2f(250.0f - camera.position.y, -650.0f - camera.position.z);
-		if (renderingSystem.atmosphere.enabled) cameraPitch = -0.23f; // Frame sky, distant terrain and demo cube.
+		if (renderingSystem.UseRTLighting())
+		{
+
+			cameraPitch = atan2f(145.0f - camera.position.y, -720.0f - camera.position.z);
+			sunElevation = 0.90f;
+		}
+		else if (renderingSystem.atmosphere.enabled)
+			cameraPitch = -0.23f;
 	}
 	if (!renderingSystem.InitializeScene(device.Get(), 0, 0, terrain.enabled)) { return false; }
 	if (!CreateConstantBuffer()) { return false; }
@@ -764,35 +771,59 @@ void App::Update()
 	renderingSystem.UpdateFrustum(view, proj);
 	DirectX::XMFLOAT3 camPos(camera.position.x, camera.position.y, camera.position.z);
 	renderingSystem.CollectVisibleObjects(camPos);
-	const auto& visibleIndices = renderingSystem.GetVisibleIndices();
-	const auto& sceneObjects = renderingSystem.GetSceneObjects();
-	wchar_t title[256];
-	swprintf_s(title, L"CG Lab | Visible: %d/%d | Frustum: %s | Octree: %s | Shadows: %s | PCF: %s | Eye Adapt: %s | Test Light: %s | Cam: (%.1f, %.1f, %.1f)",
-		(int)visibleIndices.size(),
-		(int)sceneObjects.size(),
-		renderingSystem.GetFrustumCulling() ? L"ON" : L"OFF",
-		renderingSystem.GetOctreeEnabled() ? L"ON" : L"OFF",
-		renderingSystem.GetShadowsEnabled() ? L"ON" : L"OFF",
-		renderingSystem.GetPCFEnabled() ? L"ON" : L"OFF",
-		renderingSystem.GetEyeAdaptationEnabled() ? L"ON" : L"OFF",
-		renderingSystem.GetEyeAdaptationTestEnabled() ? L"ON" : L"OFF",
-		camera.position.x, camera.position.y, camera.position.z);
-	if (terrain.enabled) {
-		swprintf_s(title,L"Terrain | Tiles: %u | Culled nodes: %u | WASD + Space/Shift | Speed: 150 m/s",terrain.visible,terrain.culled);
+	std::wstring caption = terrain.enabled ? L"CG | Terrain" : L"CG | Sponza";
+	if (renderingSystem.UseRTLighting() && (!rtInitializationAttempted || rayTracedShadows.Ready()))
+	{
+		const UINT mode = renderingSystem.rtMode;
+		const wchar_t* modeNames[] = {L"Off", L"Hard", L"Soft"};
+		caption += L" | RT ";
+		caption += modeNames[mode];
+		if (mode == 2)
+		{
+			wchar_t sampling[56];
+			const UINT rays = renderingSystem.rtRadiusDegrees > 0.0f ?
+				(renderingSystem.rtHighSamples ? 32u : 4u) : 1u;
+			swprintf_s(sampling, L" %.1f deg / %u %ls", renderingSystem.rtRadiusDegrees,
+				rays, rays == 1 ? L"ray" : L"rays");
+			caption += sampling;
+		}
+		if (renderingSystem.rtShowMask)
+			caption += L" | Mask";
+		if (terrain.enabled)
+		{
+			wchar_t cube[40];
+			swprintf_s(cube, L" | Cube Y %.0f m%ls", 250.0f + rtCubeHeightOffset,
+				animateTAACube ? L"" : L" (paused)");
+			caption += cube;
+		}
+		else if (!animateTAACube)
+			caption += L" | Cube paused";
+		caption += temporalAA.enabled ? L" | TAA ON" : L" | TAA OFF";
 	}
-	std::wstring caption = title;
-	caption += temporalAA.enabled ? L" | TAA ON" : L" | TAA OFF";
-	if (temporalAA.showMotion) caption += L" | Motion vectors";
-	if (!temporalAA.reproject) caption += L" | No reprojection";
-	if (!temporalAA.protectHistory) caption += L" | No history protection";
-	if (!animateTAACube) caption += L" | Cube paused";
-	const auto& air = renderingSystem.atmosphere;
-	if (air.enabled) {
-		wchar_t airStatus[120];
-		swprintf_s(airStatus, L" | Air %s / R %.2f M %.2f | Haze %s | Sun %.0f deg",
-			atmospherePollutionTarget > 0.5f ? L"dirty" : L"clean", air.rayleigh, air.mie,
-			air.aerialPerspective ? L"ON" : L"OFF", sunElevation * 57.29578f);
-		caption += airStatus;
+	else
+	{
+		if (renderingSystem.rtEnabled || rtInitializationAttempted)
+			caption += L" | RT unavailable";
+		if (terrain.enabled)
+		{
+			wchar_t tiles[48];
+			swprintf_s(tiles, L" | Tiles %u / %u culled", terrain.visible, terrain.culled);
+			caption += tiles;
+		}
+		caption += temporalAA.enabled ? L" | TAA ON" : L" | TAA OFF";
+		if (temporalAA.showMotion) caption += L" | Motion vectors";
+		if (!temporalAA.reproject) caption += L" | Reprojection OFF";
+		if (!temporalAA.protectHistory) caption += L" | History protection OFF";
+		if (!animateTAACube) caption += L" | Cube paused";
+		const auto& air = renderingSystem.atmosphere;
+		if (air.enabled)
+		{
+			wchar_t status[96];
+			swprintf_s(status, L" | Air %ls R %.2f M %.2f | Haze %ls | Sun %.0f deg",
+				atmospherePollutionTarget > 0.5f ? L"dirty" : L"clean", air.rayleigh, air.mie,
+				air.aerialPerspective ? L"ON" : L"OFF", sunElevation * 57.29578f);
+			caption += status;
+		}
 	}
 	const auto now = GetTickCount64();
 	if (caption != lastCaption && now - lastCaptionUpdate >= 200) {
@@ -801,6 +832,31 @@ void App::Update()
 		lastCaptionUpdate = now;
 	}
 }
+bool App::InitializeRayTracingScene()
+{
+	std::vector<RayTracedShadows::Mesh> meshes;
+	meshes.push_back({{RayTracedShadows::Triangles(renderingSystem.GetCubeVBView(),
+		renderingSystem.GetCubeIBView(), renderingSystem.GetCubeIndexCount())}});
+	meshes.push_back({{RayTracedShadows::Triangles(renderingSystem.GetSphereVBView(),
+		renderingSystem.GetSphereIBView(), renderingSystem.GetSphereIndexCount())}});
+	if (terrain.enabled)
+		meshes.push_back(terrain.GetRayTracingMesh());
+	else if (indexCount > 0)
+		meshes.push_back({{RayTracedShadows::Triangles(bufferView, indexBufferView, indexCount)}});
+
+	const UINT proceduralCount = static_cast<UINT>(renderingSystem.GetSceneObjects().size());
+	const UINT staticCount = meshes.size() == 3 ? 1u : 0u;
+	if (!rayTracedShadows.Initialize(device.Get(), commandList.Get(), meshes, proceduralCount + staticCount))
+		return false;
+	if (staticCount)
+	{
+		const auto world = terrain.enabled ? DirectX::XMMatrixIdentity() :
+			DirectX::XMMatrixScaling(0.01f, 0.01f, 0.01f);
+		rayTracedShadows.SetInstance(proceduralCount, 2, world);
+	}
+	return true;
+}
+
 bool App::Render()
 {
 	UINT backBufferIndex = swapChain->GetCurrentBackBufferIndex();
@@ -809,73 +865,101 @@ bool App::Render()
 		return false;
 	CD3DX12_CPU_DESCRIPTOR_HANDLE rtv(rtvHeap->GetCPUDescriptorHandleForHeapStart(), backBufferIndex, sizeRTVHeap);
 	const auto& sceneObjects = renderingSystem.GetSceneObjects();
-	// InitializeScene inserts the terrain demonstration cube after the center cube.
+
 	const UINT demoIndex = terrain.enabled ? 1u : 0u;
 	const auto objectWorld = [&](UINT idx) {
 		const auto& obj = sceneObjects[idx];
 		const float offset = idx == demoIndex ? sinf(taaCubeTime * 0.85f) * (terrain.enabled ? 145.0f : 2.0f) : 0.0f;
+		const float height = idx == demoIndex ? rtCubeHeightOffset : 0.0f;
 		return DirectX::XMMatrixScaling(obj.uniformScale, obj.uniformScale, obj.uniformScale) *
-			DirectX::XMMatrixTranslation(obj.position.x + offset, obj.position.y, obj.position.z);
+			DirectX::XMMatrixTranslation(obj.position.x + offset, obj.position.y + height, obj.position.z);
 	};
-	UINT alignedSize = (sizeof(SimpleObjectConstants) + 255) & ~255;
-	renderingSystem.BeginShadowPass(commandList.Get());
-	commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-	for (UINT cascade = 0; cascade < 4; ++cascade)
+	D3D12_GPU_VIRTUAL_ADDRESS shadowScene = 0;
+	if (renderingSystem.UseRTLighting())
 	{
-		renderingSystem.SetShadowCascade(commandList.Get(), cascade);
-		commandList->SetPipelineState(renderingSystem.GetShadowPSO());
-		DirectX::XMMATRIX lightViewProj = DirectX::XMLoadFloat4x4(&renderingSystem.GetCascadeMatrix(cascade));
-		for (UINT idx = 0; idx < sceneObjects.size(); ++idx)
+		if (!rtInitializationAttempted)
 		{
-			const Scene::SceneObject& obj = sceneObjects[idx];
-			DirectX::XMMATRIX world = objectWorld(idx);
-			DirectX::XMMATRIX worldLightViewProj = DirectX::XMMatrixMultiply(world, lightViewProj);
-			SimpleObjectConstants constants = {};
-			DirectX::XMStoreFloat4x4(reinterpret_cast<DirectX::XMFLOAT4X4*>(constants.worldViewProj),
-				DirectX::XMMatrixTranspose(worldLightViewProj));
-			UINT constantIndex = cascade * (UINT)sceneObjects.size() + idx;
-			memcpy(cbMappedData + constantIndex * alignedSize, &constants, sizeof(constants));
-			commandList->SetGraphicsRootConstantBufferView(0,
-				constantBuffer->GetGPUVirtualAddress() + constantIndex * alignedSize);
-			if (obj.kind == Scene::PrimitiveKind::Cube)
+			rtInitializationAttempted = true;
+			if (!InitializeRayTracingScene())
 			{
-				D3D12_VERTEX_BUFFER_VIEW vb = renderingSystem.GetCubeVBView();
-				D3D12_INDEX_BUFFER_VIEW ib = renderingSystem.GetCubeIBView();
-				commandList->IASetVertexBuffers(0, 1, &vb);
-				commandList->IASetIndexBuffer(&ib);
-				commandList->DrawIndexedInstanced(renderingSystem.GetCubeIndexCount(), 1, 0, 0, 0);
-			}
-			else
-			{
-				D3D12_VERTEX_BUFFER_VIEW vb = renderingSystem.GetSphereVBView();
-				D3D12_INDEX_BUFFER_VIEW ib = renderingSystem.GetSphereIBView();
-				commandList->IASetVertexBuffers(0, 1, &vb);
-				commandList->IASetIndexBuffer(&ib);
-				commandList->DrawIndexedInstanced(renderingSystem.GetSphereIndexCount(), 1, 0, 0, 0);
+				renderingSystem.rtEnabled = false;
+				OutputDebugStringA("RT shadows: acceleration structure initialization failed.\n");
 			}
 		}
-		if (indexCount > 0)
+
+		if (rayTracedShadows.Ready())
 		{
-			DirectX::XMMATRIX sponzaWorld = DirectX::XMMatrixScaling(0.01f, 0.01f, 0.01f);
-			DirectX::XMMATRIX sponzaLightViewProj = DirectX::XMMatrixMultiply(sponzaWorld, lightViewProj);
-			SimpleObjectConstants shadowConstants = {};
-			DirectX::XMStoreFloat4x4(reinterpret_cast<DirectX::XMFLOAT4X4*>(shadowConstants.worldViewProj),
-				DirectX::XMMatrixTranspose(sponzaLightViewProj));
-			UINT constantIndex = 4 * (UINT)sceneObjects.size() + cascade;
-			memcpy(cbMappedData + constantIndex * alignedSize, &shadowConstants, sizeof(shadowConstants));
-			commandList->SetGraphicsRootConstantBufferView(0,
-				constantBuffer->GetGPUVirtualAddress() + constantIndex * alignedSize);
-			commandList->IASetVertexBuffers(0, 1, &bufferView);
-			commandList->IASetIndexBuffer(&indexBufferView);
-			commandList->DrawIndexedInstanced(indexCount, 1, 0, 0, 0);
-		}
-		if (terrain.enabled)
-		{
-			commandList->SetPipelineState(renderingSystem.GetTerrainShadowPSO());
-			terrain.RenderShadow(commandList.Get(), lightViewProj, cascade);
+			for (UINT idx = 0; idx < sceneObjects.size(); ++idx)
+			{
+				const UINT mesh = sceneObjects[idx].kind == Scene::PrimitiveKind::Cube ? 0u : 1u;
+				rayTracedShadows.SetInstance(idx, mesh, objectWorld(idx));
+			}
+			if (rayTracedShadows.BuildTopLevel())
+				shadowScene = rayTracedShadows.Address();
 		}
 	}
-	renderingSystem.EndShadowPass(commandList.Get());
+	UINT alignedSize = (sizeof(SimpleObjectConstants) + 255) & ~255;
+	if (!shadowScene)
+	{
+		renderingSystem.BeginShadowPass(commandList.Get());
+		commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		for (UINT cascade = 0; cascade < 4; ++cascade)
+		{
+			renderingSystem.SetShadowCascade(commandList.Get(), cascade);
+			commandList->SetPipelineState(renderingSystem.GetShadowPSO());
+			DirectX::XMMATRIX lightViewProj = DirectX::XMLoadFloat4x4(&renderingSystem.GetCascadeMatrix(cascade));
+			for (UINT idx = 0; idx < sceneObjects.size(); ++idx)
+			{
+				const Scene::SceneObject& obj = sceneObjects[idx];
+				DirectX::XMMATRIX world = objectWorld(idx);
+				DirectX::XMMATRIX worldLightViewProj = DirectX::XMMatrixMultiply(world, lightViewProj);
+				SimpleObjectConstants constants = {};
+				DirectX::XMStoreFloat4x4(reinterpret_cast<DirectX::XMFLOAT4X4*>(constants.worldViewProj),
+					DirectX::XMMatrixTranspose(worldLightViewProj));
+				UINT constantIndex = cascade * (UINT)sceneObjects.size() + idx;
+				memcpy(cbMappedData + constantIndex * alignedSize, &constants, sizeof(constants));
+				commandList->SetGraphicsRootConstantBufferView(0,
+					constantBuffer->GetGPUVirtualAddress() + constantIndex * alignedSize);
+				if (obj.kind == Scene::PrimitiveKind::Cube)
+				{
+					D3D12_VERTEX_BUFFER_VIEW vb = renderingSystem.GetCubeVBView();
+					D3D12_INDEX_BUFFER_VIEW ib = renderingSystem.GetCubeIBView();
+					commandList->IASetVertexBuffers(0, 1, &vb);
+					commandList->IASetIndexBuffer(&ib);
+					commandList->DrawIndexedInstanced(renderingSystem.GetCubeIndexCount(), 1, 0, 0, 0);
+				}
+				else
+				{
+					D3D12_VERTEX_BUFFER_VIEW vb = renderingSystem.GetSphereVBView();
+					D3D12_INDEX_BUFFER_VIEW ib = renderingSystem.GetSphereIBView();
+					commandList->IASetVertexBuffers(0, 1, &vb);
+					commandList->IASetIndexBuffer(&ib);
+					commandList->DrawIndexedInstanced(renderingSystem.GetSphereIndexCount(), 1, 0, 0, 0);
+				}
+			}
+			if (indexCount > 0)
+			{
+				DirectX::XMMATRIX sponzaWorld = DirectX::XMMatrixScaling(0.01f, 0.01f, 0.01f);
+				DirectX::XMMATRIX sponzaLightViewProj = DirectX::XMMatrixMultiply(sponzaWorld, lightViewProj);
+				SimpleObjectConstants shadowConstants = {};
+				DirectX::XMStoreFloat4x4(reinterpret_cast<DirectX::XMFLOAT4X4*>(shadowConstants.worldViewProj),
+					DirectX::XMMatrixTranspose(sponzaLightViewProj));
+				UINT constantIndex = 4 * (UINT)sceneObjects.size() + cascade;
+				memcpy(cbMappedData + constantIndex * alignedSize, &shadowConstants, sizeof(shadowConstants));
+				commandList->SetGraphicsRootConstantBufferView(0,
+					constantBuffer->GetGPUVirtualAddress() + constantIndex * alignedSize);
+				commandList->IASetVertexBuffers(0, 1, &bufferView);
+				commandList->IASetIndexBuffer(&indexBufferView);
+				commandList->DrawIndexedInstanced(indexCount, 1, 0, 0, 0);
+			}
+			if (terrain.enabled)
+			{
+				commandList->SetPipelineState(renderingSystem.GetTerrainShadowPSO());
+				terrain.RenderShadow(commandList.Get(), lightViewProj, cascade);
+			}
+		}
+		renderingSystem.EndShadowPass(commandList.Get());
+	}
 	renderingSystem.UpdateParticles(commandList.Get(), 0.016f, time);
 	renderingSystem.BeginGeometryPass(commandList.Get());
 	commandList->SetGraphicsRootSignature(renderingSystem.GetProceduralRootSignature());
@@ -897,10 +981,11 @@ bool App::Render()
 	);
 	const DirectX::XMMATRIX unjitteredVP = view * proj;
 	DirectX::XMMATRIX jitteredProjection = proj;
-	temporalAA.Jitter(jitteredProjection);
+	if (!(shadowScene && renderingSystem.rtShowMask))
+		temporalAA.Jitter(jitteredProjection);
 	const DirectX::XMMATRIX viewProj = view * jitteredProjection;
 	if (terrain.enabled) terrain.Render(commandList.Get(),view,proj,jitteredProjection,
-		DirectX::XMFLOAT3(camera.position.x,camera.position.y,camera.position.z));
+		DirectX::XMFLOAT3(camera.position.x,camera.position.y,camera.position.z), shadowScene != 0);
 	if (indexCount > 0 && cbvHeap)
 	{
 		DirectX::XMMATRIX sponzaWorld = DirectX::XMMatrixScaling(0.01f, 0.01f, 0.01f);
@@ -952,8 +1037,8 @@ bool App::Render()
 		else
 			farObjects.push_back(idx);
 	}
-	// The moving cube's static octree bounds no longer describe its location.
-	// Submit this one object directly; the GPU still clips it to the viewport.
+
+
 	nearObjects.push_back(demoIndex);
 
 	commandList->SetGraphicsRootSignature(renderingSystem.GetProceduralRootSignature());
@@ -1127,13 +1212,14 @@ bool App::Render()
 	DirectX::XMStoreFloat3(&particleUp, particleUpVector);
 	if (!terrain.enabled) renderingSystem.RenderParticles(commandList.Get(), viewProj, particleRight, particleUp);
 	renderingSystem.EndGeometryPass(commandList.Get());
-	renderingSystem.UpdateLights(viewProj);
-	renderingSystem.RenderLightingPass(commandList.Get(), viewProj, camPos);
-	temporalAA.Resolve(commandList.Get(),device.Get(),renderingSystem.GetHDRColorBuffer(),
-		renderingSystem.GetGBuffer()->GetPositionBuffer(),renderingSystem.GetGBuffer()->GetNormalBuffer(),
-		unjitteredVP, objectWorld(demoIndex), terrain.enabled && !animateTAACube);
+	renderingSystem.UpdateLights(viewProj, shadowScene != 0);
+	renderingSystem.RenderLightingPass(commandList.Get(), viewProj, camPos, shadowScene);
+	if (!(shadowScene && renderingSystem.rtShowMask))
+		temporalAA.Resolve(commandList.Get(),device.Get(),renderingSystem.GetHDRColorBuffer(),
+			renderingSystem.GetGBuffer()->GetPositionBuffer(),renderingSystem.GetGBuffer()->GetNormalBuffer(),
+			unjitteredVP, objectWorld(demoIndex), terrain.enabled && !animateTAACube);
 
-	if (!trailMouseInitialized) 
+	if (!trailMouseInitialized)
 	{
 		trailPreviousX = lastMouseX;
 		trailPreviousY = lastMouseY;
@@ -1152,7 +1238,7 @@ bool App::Render()
 	const bool mouseMoved = lastMouseX != trailPreviousX || lastMouseY != trailPreviousY;
 
 	renderingSystem.RenderPostProcessing(commandList.Get(), swapChainBuffers[backBufferIndex].Get(), rtv,
-		0.016f, mouseUV, previousMouseUV, mouseMoved);
+		0.016f, mouseUV, previousMouseUV, mouseMoved, shadowScene && renderingSystem.rtShowMask);
 
 	trailPreviousX = lastMouseX;
 	trailPreviousY = lastMouseY;
@@ -1173,6 +1259,46 @@ void App::OnKeyDown(WPARAM key)
 	{
 		switch (key)
 		{
+		case VK_F10:
+			if (renderingSystem.UseRTLighting())
+			{
+				renderingSystem.rtMode = (renderingSystem.rtMode + 1) % 3;
+				temporalAA.ResetHistory();
+			}
+			return;
+		case 'V':
+			if (renderingSystem.UseRTLighting())
+			{
+				renderingSystem.rtShowMask = !renderingSystem.rtShowMask;
+				temporalAA.ResetHistory();
+			}
+			return;
+		case 'G':
+			if (renderingSystem.UseRTLighting())
+			{
+				renderingSystem.rtHighSamples = !renderingSystem.rtHighSamples;
+				temporalAA.ResetHistory();
+			}
+			return;
+		case VK_PRIOR:
+		case VK_NEXT:
+			if (terrain.enabled && renderingSystem.UseRTLighting())
+			{
+				rtCubeHeightOffset = (std::min)(150.0f, (std::max)(-195.0f,
+					rtCubeHeightOffset + (key == VK_PRIOR ? 25.0f : -25.0f)));
+				temporalAA.ResetHistory();
+			}
+			return;
+		case VK_OEM_COMMA:
+		case VK_OEM_PERIOD:
+			if (renderingSystem.UseRTLighting())
+			{
+				const float change = key == VK_OEM_COMMA ? -0.5f : 0.5f;
+				renderingSystem.rtRadiusDegrees = (std::min)(8.0f,
+					(std::max)(0.0f, renderingSystem.rtRadiusDegrees + change));
+				temporalAA.ResetHistory();
+			}
+			return;
 		case 'N': renderingSystem.atmosphere.enabled = !renderingSystem.atmosphere.enabled; temporalAA.ResetHistory(); return;
 		case 'P': atmospherePollutionTarget = 1.0f - atmospherePollutionTarget; atmosphereMieMultiplier = 1.0f; temporalAA.ResetHistory(); return;
 		case 'O': renderingSystem.atmosphere.aerialPerspective = !renderingSystem.atmosphere.aerialPerspective; temporalAA.ResetHistory(); return;
@@ -1251,8 +1377,8 @@ void App::ApplyRenderConfig()
 	std::string executableDirectory(executablePath);
 	executableDirectory.erase(executableDirectory.find_last_of("\\/") + 1);
 	std::string configPath = executableDirectory + "RenderConfig.ini";
-	// Visual Studio launches the executable from x64\Debug, while the editable
-	// configuration stays in the project root two levels above it.
+
+
 	if (GetFileAttributesA(configPath.c_str()) == INVALID_FILE_ATTRIBUTES)
 		configPath = executableDirectory + "..\\..\\RenderConfig.ini";
 
@@ -1277,7 +1403,13 @@ void App::ApplyRenderConfig()
 	renderingSystem.atmosphere.enabled = readBool("Atmosphere", "Enabled", true);
 	renderingSystem.atmosphere.aerialPerspective = readBool("Atmosphere", "AerialPerspective", true);
 	atmospherePollutionTarget = atmospherePollution = readBool("Atmosphere", "Dirty", false) ? 1.0f : 0.0f;
+	renderingSystem.rtEnabled = readBool("RTShadows", "Enabled", false);
+	renderingSystem.rtMode = (std::min)(2u, GetPrivateProfileIntA("RTShadows", "Mode", 2, configPath.c_str()));
+	renderingSystem.rtRadiusDegrees = (std::min)(80u,
+		GetPrivateProfileIntA("RTShadows", "RadiusTenths", 20, configPath.c_str())) * 0.1f;
+	renderingSystem.rtHighSamples = readBool("RTShadows", "HighSamples", true);
 	terrain.enabled = readBool("Terrain", "Enabled", true);
+	renderingSystem.rtBias = terrain.enabled ? 0.035f : 0.003f;
 	terrain.culling = readBool("Terrain", "FrustumCulling", true);
 	terrain.wireframe = readBool("Terrain", "Wireframe", false);
 	terrain.colorLOD = readBool("Terrain", "ColorLOD", false);

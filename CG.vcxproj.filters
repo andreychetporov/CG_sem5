@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <Filter Include="Исходные файлы">
@@ -24,6 +24,7 @@
     <ClCompile Include="GBuffer.cpp">
       <Filter>Исходные файлы</Filter>
     </ClCompile>
+    <ClCompile Include="RayTracedShadows.cpp"><Filter>Исходные файлы</Filter></ClCompile>
     <ClCompile Include="RenderingSystem.cpp">
       <Filter>Исходные файлы</Filter>
     </ClCompile>
@@ -50,6 +51,7 @@
     <ClInclude Include="GBuffer.h">
       <Filter>Файлы заголовков</Filter>
     </ClInclude>
+    <ClInclude Include="RayTracedShadows.h"><Filter>Файлы заголовков</Filter></ClInclude>
     <ClInclude Include="RenderingSystem.h">
       <Filter>Файлы заголовков</Filter>
     </ClInclude>
@@ -60,6 +62,8 @@
   <ItemGroup>
     <None Include="Shaders.hlsl" />
     <None Include="GeometryPass.hlsl" />
+    <None Include="RTShadowSampling.hlsli" />
+    <None Include="RTShadowRays.hlsl" />
     <None Include="LightingPass.hlsl" />
     <None Include="TessellationPass.hlsl" />
     <None Include="ShadowPass.hlsl" />
