@@ -12,6 +12,9 @@ struct VertexOutput
     float3 worldPos : TEXCOORD0;
     float3 normal : NORMAL;
     float2 texCoord : TEXCOORD1;
+#ifdef MESH_PIPELINE
+    nointerpolation float4 meshletColor : COLOR0;
+#endif
 };
 
 struct PixelOutput
@@ -35,6 +38,7 @@ cbuffer PerObjectCB : register(b0)
 Texture2D diffuseTexture : register(t0);
 SamplerState diffuseSampler : register(s0);
 
+#ifndef MESH_PIPELINE
 VertexOutput VSMain(VertexInput input)
 {
     VertexOutput output;
@@ -46,6 +50,7 @@ VertexOutput VSMain(VertexInput input)
 
     return output;
 }
+#endif
 
 PixelOutput PSMain(VertexOutput input)
 {
@@ -54,6 +59,10 @@ PixelOutput PSMain(VertexOutput input)
     output.position = float4(input.worldPos, 1.0f);
     output.normal = float4(normalize(input.normal), 1.0f);
     output.albedo = diffuseTexture.Sample(diffuseSampler, input.texCoord);
+#ifdef MESH_PIPELINE
+    if (input.meshletColor.a > 0.5)
+        output.albedo.rgb = input.meshletColor.rgb;
+#endif
 
     return output;
 }

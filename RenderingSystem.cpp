@@ -1346,6 +1346,8 @@ void RenderingSystem::SetShadowCascade(ID3D12GraphicsCommandList* commandList, U
 }
 void RenderingSystem::EndShadowPass(ID3D12GraphicsCommandList* commandList)
 {
+	if (!shadowMapInDepthWriteState)
+		return;
 	auto barrier = CD3DX12_RESOURCE_BARRIER::Transition(shadowMap.Get(),
 		D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
 	commandList->ResourceBarrier(1, &barrier);

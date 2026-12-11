@@ -130,12 +130,14 @@
     <ClCompile Include="main.cpp" />
     <ClCompile Include="RenderingSystem.cpp" />
     <ClCompile Include="RayTracedShadows.cpp" />
+    <ClCompile Include="MeshPipeline.cpp" />
     <ClCompile Include="SceneCulling.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="App.h" />
     <ClInclude Include="Terrain.h" />
     <ClInclude Include="RayTracedShadows.h" />
+    <ClInclude Include="MeshPipeline.h" />
     <ClInclude Include="TemporalAA.h" />
     <ClInclude Include="d3dx12.h" />
     <ClInclude Include="GBuffer.h" />
@@ -178,6 +180,9 @@
     <None Include="Atmosphere.hlsli" />
     <None Include="RTShadowSampling.hlsli" />
     <None Include="RTShadowRays.hlsl" />
+    <None Include="MeshPipeline.hlsl" />
+    <UpToDateCheckInput Include="MeshPipeline.hlsl;GeometryPass.hlsl" />
+    <UpToDateCheckOutput Include="$(OutDir)SponzaMesh.cso;$(OutDir)SponzaMeshPS.cso" />
     <UpToDateCheckInput Include="RTShadowRays.hlsl;RTShadowSampling.hlsli" />
     <UpToDateCheckOutput Include="$(OutDir)RTShadowRays.cso" />
     <None Include="Skybox.hlsl">
@@ -221,6 +226,15 @@
       <LabDxc Condition="'$(LabDxc)' == ''">$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x64\dxc.exe</LabDxc>
     </PropertyGroup>
     <Exec Command="&quot;$(LabDxc)&quot; -T lib_6_3 -Fo &quot;$(OutDir)RTShadowRays.cso&quot; &quot;$(MSBuildProjectDirectory)\RTShadowRays.hlsl&quot;" />
+  </Target>
+  <Target Name="CompileSponzaMeshShaders" AfterTargets="Link"
+          Inputs="$(MSBuildProjectFullPath);$(MSBuildProjectDirectory)\MeshPipeline.hlsl;$(MSBuildProjectDirectory)\GeometryPass.hlsl"
+          Outputs="$(OutDir)SponzaMesh.cso;$(OutDir)SponzaMeshPS.cso">
+    <PropertyGroup>
+      <LabDxc Condition="'$(LabDxc)' == ''">$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x64\dxc.exe</LabDxc>
+    </PropertyGroup>
+    <Exec Command="&quot;$(LabDxc)&quot; -T ms_6_5 -E MSMain -Fo &quot;$(OutDir)SponzaMesh.cso&quot; &quot;$(MSBuildProjectDirectory)\MeshPipeline.hlsl&quot;" />
+    <Exec Command="&quot;$(LabDxc)&quot; -T ps_6_5 -E PSMain -Fo &quot;$(OutDir)SponzaMeshPS.cso&quot; &quot;$(MSBuildProjectDirectory)\MeshPipeline.hlsl&quot;" />
   </Target>
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>

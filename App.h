@@ -12,6 +12,7 @@
 #include "RenderingSystem.h"
 #include "Terrain.h"
 #include "TemporalAA.h"
+#include "MeshPipeline.h"
 #include "RayTracedShadows.h"
 #include "OBJLoader.h"
 using Microsoft::WRL::ComPtr;
@@ -82,6 +83,14 @@ private:
 	bool InitializeRayTracingScene();
 	RayTracedShadows rayTracedShadows;
 	bool rtInitializationAttempted = false;
+	MeshPipeline meshPipeline;
+	bool meshLab = false;
+	bool useMeshShaders = true;
+	bool colorMeshlets = false;
+	bool singleMeshlet = false;
+	bool selectMeshletInView = false;
+	bool moveMeshDemo = false;
+	UINT selectedMeshlet = 0;
 	float rtCubeHeightOffset = 0.0f;
 	void UpdateCamera(float deltaTime);
 	void UpdateAtmosphere(float deltaTime);

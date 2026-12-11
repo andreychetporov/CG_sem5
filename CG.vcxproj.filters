@@ -24,6 +24,7 @@
     <ClCompile Include="GBuffer.cpp">
       <Filter>Исходные файлы</Filter>
     </ClCompile>
+    <ClCompile Include="MeshPipeline.cpp"><Filter>Исходные файлы</Filter></ClCompile>
     <ClCompile Include="RayTracedShadows.cpp"><Filter>Исходные файлы</Filter></ClCompile>
     <ClCompile Include="RenderingSystem.cpp">
       <Filter>Исходные файлы</Filter>
@@ -51,6 +52,7 @@
     <ClInclude Include="GBuffer.h">
       <Filter>Файлы заголовков</Filter>
     </ClInclude>
+    <ClInclude Include="MeshPipeline.h"><Filter>Файлы заголовков</Filter></ClInclude>
     <ClInclude Include="RayTracedShadows.h"><Filter>Файлы заголовков</Filter></ClInclude>
     <ClInclude Include="RenderingSystem.h">
       <Filter>Файлы заголовков</Filter>
@@ -62,6 +64,7 @@
   <ItemGroup>
     <None Include="Shaders.hlsl" />
     <None Include="GeometryPass.hlsl" />
+    <None Include="MeshPipeline.hlsl" />
     <None Include="RTShadowSampling.hlsli" />
     <None Include="RTShadowRays.hlsl" />
     <None Include="LightingPass.hlsl" />

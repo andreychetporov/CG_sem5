@@ -580,7 +580,9 @@ bool App::LoadTextures(const std::map<std::string, Material>& materials)
 			{
 				sprintf_s(msg, "ERROR: Failed to load diffuse texture: %s\n", diffuseFiles[i].c_str());
 				OutputDebugStringA(msg);
-				continue;
+				width = height = 1;
+				format = DXGI_FORMAT_R8G8B8A8_UNORM;
+				textureData = { 255, 255, 255, 255 };
 			}
 			sprintf_s(msg, "SUCCESS: Loaded diffuse %dx%d\n", width, height);
 			OutputDebugStringA(msg);
@@ -600,6 +602,11 @@ bool App::LoadTextures(const std::map<std::string, Material>& materials)
 			device->CreateShaderResourceView(texture.Get(), &srvDesc, srvHandle);
 			textures.push_back(texture);
 			textureUploadBuffers.push_back(uploadBuffer);
+		}
+		if (meshLab)
+		{
+			descriptorIndex += 2;
+			continue;
 		}
 		{
 			std::vector<BYTE> textureData;
@@ -683,6 +690,7 @@ bool App::LoadTextures(const std::map<std::string, Material>& materials)
 	ID3D12CommandList* lists[] = { commandList.Get() };
 	commandQueue->ExecuteCommandLists(1, lists);
 	FlushCommandQueue();
+	textureUploadBuffers.clear();
 	return true;
 }
 bool App::LoadModel(const char* filename)
@@ -745,7 +753,7 @@ bool App::LoadModel(const char* filename)
 	indexBufferView.BufferLocation = indexBuffer->GetGPUVirtualAddress();
 	indexBufferView.Format = DXGI_FORMAT_R32_UINT;
 	indexBufferView.SizeInBytes = sizeof(UINT32) * indexCount;
-	return true;
+	return !meshLab || meshPipeline.Initialize(device.Get(), commandQueue.Get(), vertices, indices, submeshes);
 }
 void App::Update()
 {
@@ -772,7 +780,25 @@ void App::Update()
 	DirectX::XMFLOAT3 camPos(camera.position.x, camera.position.y, camera.position.z);
 	renderingSystem.CollectVisibleObjects(camPos);
 	std::wstring caption = terrain.enabled ? L"CG | Terrain" : L"CG | Sponza";
-	if (renderingSystem.UseRTLighting() && (!rtInitializationAttempted || rayTracedShadows.Ready()))
+	if (meshLab)
+	{
+		wchar_t stats[160];
+		swprintf_s(stats, L" | %ls | %u verts / %u tris / %u meshlets",
+			meshPipeline.Ready() ? (useMeshShaders ? L"Mesh Shader" : L"Indexed") : L"Indexed (MS unavailable)",
+			meshPipeline.UniqueVertexCount(), meshPipeline.TriangleCount(), meshPipeline.Count());
+		caption += stats;
+		if (useMeshShaders && meshPipeline.Ready() && singleMeshlet)
+		{
+			wchar_t selected[36];
+			swprintf_s(selected, L" | Block %u", selectedMeshlet + 1);
+			caption += selected;
+		}
+		if (useMeshShaders && meshPipeline.Ready() && colorMeshlets)
+			caption += L" | Colors";
+		if (moveMeshDemo)
+			caption += L" | Offset";
+	}
+	else if (renderingSystem.UseRTLighting() && (!rtInitializationAttempted || rayTracedShadows.Ready()))
 	{
 		const UINT mode = renderingSystem.rtMode;
 		const wchar_t* modeNames[] = {L"Off", L"Hard", L"Soft"};
@@ -899,7 +925,7 @@ bool App::Render()
 		}
 	}
 	UINT alignedSize = (sizeof(SimpleObjectConstants) + 255) & ~255;
-	if (!shadowScene)
+	if (!shadowScene && !meshLab)
 	{
 		renderingSystem.BeginShadowPass(commandList.Get());
 		commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -958,8 +984,9 @@ bool App::Render()
 				terrain.RenderShadow(commandList.Get(), lightViewProj, cascade);
 			}
 		}
-		renderingSystem.EndShadowPass(commandList.Get());
 	}
+	if (!shadowScene)
+		renderingSystem.EndShadowPass(commandList.Get());
 	renderingSystem.UpdateParticles(commandList.Get(), 0.016f, time);
 	renderingSystem.BeginGeometryPass(commandList.Get());
 	commandList->SetGraphicsRootSignature(renderingSystem.GetProceduralRootSignature());
@@ -989,7 +1016,14 @@ bool App::Render()
 	if (indexCount > 0 && cbvHeap)
 	{
 		DirectX::XMMATRIX sponzaWorld = DirectX::XMMatrixScaling(0.01f, 0.01f, 0.01f);
+		if (meshLab && moveMeshDemo)
+			sponzaWorld = sponzaWorld * DirectX::XMMatrixTranslation(2.0f, 0.75f, 0.0f);
 		DirectX::XMMATRIX sponzaWorldViewProj = DirectX::XMMatrixMultiply(sponzaWorld, viewProj);
+		if (selectMeshletInView)
+		{
+			selectedMeshlet = meshPipeline.FindMeshletInView(sponzaWorld * unjitteredVP);
+			selectMeshletInView = false;
+		}
 		ObjectConstants modelConstants = {};
 		DirectX::XMStoreFloat4x4(reinterpret_cast<DirectX::XMFLOAT4X4*>(modelConstants.worldViewProj),
 			DirectX::XMMatrixTranspose(sponzaWorldViewProj));
@@ -999,21 +1033,26 @@ bool App::Render()
 		modelConstants.uvScale[1] = 1.0f;
 		memcpy(cbMappedData + modelConstantIndex * alignedSize, &modelConstants, sizeof(modelConstants));
 
-		commandList->SetGraphicsRootSignature(renderingSystem.GetGeometryRootSignature());
-		commandList->SetPipelineState(renderingSystem.GetGeometryPSO());
-		ID3D12DescriptorHeap* heaps[] = { cbvHeap.Get() };
-		commandList->SetDescriptorHeaps(1, heaps);
-		D3D12_GPU_DESCRIPTOR_HANDLE cbvHandle = cbvHeap->GetGPUDescriptorHandleForHeapStart();
-		commandList->SetGraphicsRootDescriptorTable(0, cbvHandle);
-		UINT descriptorSize = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-		commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-		commandList->IASetVertexBuffers(0, 1, &bufferView);
-		commandList->IASetIndexBuffer(&indexBufferView);
-		for (const Submesh& submesh : submeshes)
+		const UINT descriptorSize = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+		const bool meshDrawn = meshLab && useMeshShaders && meshPipeline.Draw(commandList.Get(), cbvHeap.Get(),
+			bufferView.BufferLocation, descriptorSize, colorMeshlets, singleMeshlet, selectedMeshlet);
+		if (!meshDrawn)
 		{
-			CD3DX12_GPU_DESCRIPTOR_HANDLE textureHandle(cbvHandle, 1 + submesh.textureIndex * 3, descriptorSize);
-			commandList->SetGraphicsRootDescriptorTable(1, textureHandle);
-			commandList->DrawIndexedInstanced(submesh.indexCount, 1, submesh.indexStart, 0, 0);
+			commandList->SetGraphicsRootSignature(renderingSystem.GetGeometryRootSignature());
+			commandList->SetPipelineState(renderingSystem.GetGeometryPSO());
+			ID3D12DescriptorHeap* heaps[] = { cbvHeap.Get() };
+			commandList->SetDescriptorHeaps(1, heaps);
+			D3D12_GPU_DESCRIPTOR_HANDLE cbvHandle = cbvHeap->GetGPUDescriptorHandleForHeapStart();
+			commandList->SetGraphicsRootDescriptorTable(0, cbvHandle);
+			commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+			commandList->IASetVertexBuffers(0, 1, &bufferView);
+			commandList->IASetIndexBuffer(&indexBufferView);
+			for (const Submesh& submesh : submeshes)
+			{
+				CD3DX12_GPU_DESCRIPTOR_HANDLE textureHandle(cbvHandle, 1 + submesh.textureIndex * 3, descriptorSize);
+				commandList->SetGraphicsRootDescriptorTable(1, textureHandle);
+				commandList->DrawIndexedInstanced(submesh.indexCount, 1, submesh.indexStart, 0, 0);
+			}
 		}
 	}
 
@@ -1259,6 +1298,34 @@ void App::OnKeyDown(WPARAM key)
 	{
 		switch (key)
 		{
+		case '6':
+		case '7':
+		case '8':
+		case '9':
+		case VK_HOME:
+		case VK_END:
+			if (meshLab && meshPipeline.Ready())
+			{
+				switch (key)
+				{
+				case '6': useMeshShaders = !useMeshShaders; break;
+				case '7': useMeshShaders = true; colorMeshlets = !colorMeshlets; break;
+				case '8':
+					useMeshShaders = true;
+					singleMeshlet = !singleMeshlet;
+					selectMeshletInView = singleMeshlet;
+					break;
+				case '9': moveMeshDemo = !moveMeshDemo; break;
+				case VK_HOME:
+					if (singleMeshlet && selectedMeshlet > 0) --selectedMeshlet;
+					break;
+				case VK_END:
+					if (singleMeshlet && selectedMeshlet + 1 < meshPipeline.Count()) ++selectedMeshlet;
+					break;
+				}
+				temporalAA.ResetHistory();
+			}
+			return;
 		case VK_F10:
 			if (renderingSystem.UseRTLighting())
 			{
@@ -1341,7 +1408,7 @@ void App::OnKeyDown(WPARAM key)
 	{
 		renderingSystem.SetOctreeEnabled(!renderingSystem.GetOctreeEnabled());
 	}
-	if (key == VK_F3)
+	if (key == VK_F3 && !meshLab)
 	{
 		renderingSystem.SetShadowsEnabled(!renderingSystem.GetShadowsEnabled());
 	}
@@ -1413,6 +1480,17 @@ void App::ApplyRenderConfig()
 	terrain.culling = readBool("Terrain", "FrustumCulling", true);
 	terrain.wireframe = readBool("Terrain", "Wireframe", false);
 	terrain.colorLOD = readBool("Terrain", "ColorLOD", false);
+	meshLab = readBool("MeshPipeline", "Enabled", false);
+	if (meshLab)
+	{
+		terrain.enabled = false;
+		renderingSystem.rtEnabled = false;
+		renderingSystem.SetShadowsEnabled(false);
+		renderingSystem.atmosphere.enabled = false;
+		renderingSystem.SetDepthOfFieldEnabled(false);
+		renderingSystem.SetEyeAdaptationEnabled(false);
+		renderingSystem.SetMouseTrailEnabled(false);
+	}
 	if(terrain.enabled) { renderingSystem.SetDepthOfFieldEnabled(false);renderingSystem.SetMouseTrailEnabled(false); }
 }
 void App::OnKeyUp(WPARAM key)
